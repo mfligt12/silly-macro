@@ -43,7 +43,11 @@ public final class Profile {
     public double moveSpeed = 33.35;
     public int backpackThreshold = 90;
     public int fieldMinutes = 10;
-    public boolean returnByCannon = true;   // cannon+glider back like the reference video; false = respawn at hive
+    public boolean returnByCannon = true;
+    /** Go to the field by the Red Cannon where Natro has a cannon path (12 of 17 fields); a missed landing walks instead. */
+    public boolean cannonRoutes = false;
+    /** Back to the hive by cannon where Natro has a path (Pine Tree 25+ bees, Stump 12+); else walk. Misses: walk + hive search. */
+    public boolean cannonHome = false;   // cannon+glider back like the reference video; false = respawn at hive
     // Shift-lock toggle: its touch area is up-left of the drawn icon (147,700) because the D-pad covers the rest.
     // Measured live 2026-11-17: (126,680) toggled 3/3; the icon centre and 5 other points did nothing.
     public float shiftTapX = 126 / 2340f, shiftTapY = 680 / 1080f;

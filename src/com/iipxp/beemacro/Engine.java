@@ -329,7 +329,9 @@ final class Engine implements Runnable {
 
     /** After the camera faces a hive: claim it if it is free (after a rejoin you own no hive). Overnight, if this
      *  slot is taken, try the others from the central spawn. */
-    private void ensureHive() {
+    private void ensureHive() { ensureHive(true); }
+    /** @param mayWalk the "E found no hive, so this is the spawn" case may walk from the spawn once (not again after it) */
+    private void ensureHive(boolean mayWalk) {
         // the pad's prompt can take a moment after the camera reset: wait for one before deciding (an early NONE with the
         // auto-slot switch off went to the field with no hive, and the next trips reset over and over)
         Vision.Result r = waitFor(x -> promptKnown(x) && x.prompt != Vision.Prompt.NONE, 4000);
@@ -354,7 +356,17 @@ final class Engine implements Runnable {
             if (c == null) {
                 // No prompt with the counters readable = not on a pad. With no hive the respawn put us at the central
                 // spawn, which this device's learned pad zoom step mistook for the pad (S23 2026-11-24: walked the Pine
-                // route from the spawn into Mushroom field). Forget that step: the next reset walks from the spawn.
+                // route from the spawn into Mushroom field). We know where we stand now, so walk from the spawn right
+                // here: this used to forget the pad step and respawn + reset the camera, every start in a new server,
+                // and on some phones over and over (Discord 2026-11-25: "looping cam reset and character resets").
+                if (mayWalk) {
+                    Log.add("hive: no hive prompt after E, so this is the central spawn: walking to slot " + p.hiveSlot + " from here (no respawn)");
+                    double f = walkSpawnToHive();
+                    if (f < FACING_PAD) throw new Recover(String.format(Locale.US, "walked from the spawn but the hives aren't in view (%.2f)", f));
+                    learnPadStep(zoomStep, "after walking from the spawn (E found no hive at the start)");
+                    ensureHive(false);
+                    return;
+                }
                 if (p.padZoomStep > 0) { Log.add("camera: no hive here, so that was the spawn: forgetting this device's pad step " + p.padZoomStep); p.padZoomStep = 0; App.save(in); }
                 throw new Recover("no hive prompt at slot " + p.hiveSlot + " after the camera reset: starting over instead of farming with no hive");
             }
@@ -414,6 +426,17 @@ final class Engine implements Runnable {
         phase("Camera reset", "nav");
         alignCamera();
         ensureHive();
+        // After a reset that didn't follow our own convert (the hive search missed, the character died...), the bag
+        // still holds the pollen and the respawn put us on our pad: convert here first. Without this the full bag went
+        // straight back to the field, filled at once and headed home again (Discord 2026-11-25: "when my capacity is
+        // full, trying to get to my hive it's resetting"). "Make Honey" on our pad only shows with pollen in the bag.
+        if (!tripConverted && p.autoConvert) {
+            Vision.Result pr = waitFor(x -> promptKnown(x) && x.prompt != Vision.Prompt.NONE, 2500);
+            if (pr != null && (pr.prompt == Vision.Prompt.TAP_BLUE || pr.prompt == Vision.Prompt.TAP_RED)) {
+                Log.add("hive: pollen still in the bag after the reset (Make Honey is up): converting before going out");
+                phase("Converting", "convert"); convert(); tripConverted = true;
+            }
+        }
         if (!tripConverted && !p.balloonMode.equals("Never")) balloonAfterReset();   // a reset that didn't follow our own convert
         tripConverted = false;
         waitHasteClear();   // Haste changes every distance on the route: start at base speed when possible
@@ -436,10 +459,49 @@ final class Engine implements Runnable {
         String fname = Routes.name(p.field);
         boolean pine = p.field.equals("pinetree");
         phase("To " + fname, "nav"); nav = "Natro path: hive → ramp → on foot to " + fname;
-        if (pine) {   // our live-tuned Pine Tree route (identical to Natro's gtf-pinetree walk branch; the self-test checks that)
+        String gtf = routeSource("gtf-" + p.field);
+        boolean cannon = p.cannonRoutes && !cannonFailed && Routes.hasCannon(gtf);
+        cannonTrip = cannon;
+        if (cannon) {   // Natro's cannon branch: ramp → up to the Red Cannon (until its prompt) → launch + timed glide
+            nav = "Natro path: hive → ramp → Red Cannon → glide to " + fname;
+            try {
+                // up to the cannon, fire it and check it really fired, then Natro's glide. Live (S23, Pumpkin, 2026-11-25)
+                // "reached cannon" + E did not launch: the glide keys walked it around by the hives and it farmed there.
+                List<Moves.Step> cs = Routes.steps(gtf, p.hiveSlot, p.moveSpeed, true);
+                int u = -1, fire = -1;
+                for (int i = 0; i < cs.size(); i++) { Moves.Step s = cs.get(i); if (u < 0 && s.type == 'U' && "cannon".equals(s.label)) u = i; else if (u >= 0 && fire < 0 && s.type == 'X' && "E".equals(s.label)) fire = i; }
+                if (u < 0 || fire < 0) run(cs, "cannon to " + fname);
+                else {
+                    run(new java.util.ArrayList<>(cs.subList(0, u + 1)), "to the Red Cannon");
+                    // Natro: E, and the glide runs straight on, timed from the E press (waiting to see the launch
+                    // first made it late; the screen lags ~0.2 s). ~0.7 s in (before the glider opens), make sure the
+                    // cannon's prompt is gone, i.e. we really launched; if not, walk from now on.
+                    long t0 = SystemClock.uptimeMillis();
+                    checkpoint();
+                    in.key(android.view.KeyEvent.KEYCODE_E, 80);
+                    List<Moves.Step> rest = minusMs(new java.util.ArrayList<>(cs.subList(fire + 1, cs.size())), SystemClock.uptimeMillis() - t0);
+                    int k = 0; long acc = 0;
+                    while (k < rest.size() && acc < 600 && (rest.get(k).type == 'H' || rest.get(k).type == 'P')) { acc += rest.get(k).count; k++; }
+                    flight = true;
+                    try { run(new java.util.ArrayList<>(rest.subList(0, k)), "launch"); } finally { flight = false; }
+                    Vision.Result lr = Monitor.last;
+                    if (Monitor.lastTime > t0 + 350 && lr != null && promptKnown(lr) && lr.prompt == Vision.Prompt.TAP_CANNON) {
+                        cannonFailed = true;
+                        throw new Recover("cannon didn't fire (its prompt is still up): walking to the field from now on");
+                    }
+                    flight = true;
+                    try { run(new java.util.ArrayList<>(rest.subList(k, rest.size())), "glide to " + fname); } finally { flight = false; }
+                    Log.add("cannon: glide done (" + fname + ")");
+                }
+            }
+            catch (Recover r) {   // didn't reach the cannon: walk from the next trip on (it retried the cannon 3 times live)
+                if (r.getMessage() != null && r.getMessage().startsWith("cannon")) { cannonFailed = true; Log.add("cannon: couldn't reach the Red Cannon, walking to the field from now on (this run)"); }
+                throw r;
+            }
+        } else if (pine) {   // our live-tuned Pine Tree route (identical to Natro's gtf-pinetree walk branch; the self-test checks that)
             run(Moves.natroToRamp(p.hiveSlot, p.moveSpeed), "to the ramp");
             run(Moves.natroToPine(p.moveSpeed), "walk to Pine Tree");
-        } else run(route("gtf-" + p.field), "walk to " + fname);
+        } else run(Routes.steps(gtf, p.hiveSlot, p.moveSpeed), "walk to " + fname);
         in.tilt(FIELD_TILT);
         sleep(800);
         // blue/white fields only: the flower check knows Pine Tree-like flowers
@@ -447,7 +509,14 @@ final class Engine implements Runnable {
         if (p.navGuard && Routes.blueField(p.field) && !seekPine(10_000, "arrival")) {
             // twice in a row from what we took for the pad: the learned pad zoom step may be wrong, learn it again
             if (++arrivalFails >= 2 && p.padZoomStep > 0 && !ownsHive) { Log.add("camera: two walks found no field, forgetting this device's pad step " + p.padZoomStep); p.padZoomStep = 0; App.save(in); arrivalFails = 0; }
-            throw new Recover("no " + fname + " flowers in sight after the walk");
+            if (cannon) { cannonFailed = true; Log.add("cannon: the glide missed " + fname + ": walking to the field from now on (this run)"); }
+            throw new Recover("no " + fname + " flowers in sight after the " + (cannon ? "cannon glide" : "walk"));
+        }
+        // The cannon glide is timed, so it can land in the next field: red fields are checked for red flowers too.
+        // One miss = walk for the rest of this run.
+        if (cannon && !Routes.blueField(p.field) && Routes.redField(p.field) && redFrames() < 3) {
+            cannonFailed = true; Log.add("cannon: landed without " + fname + "'s red flowers around: walking to the field from now on (this run)");
+            throw new Recover("the cannon glide missed " + fname);
         }
         arrivalOk = true; arrivalFails = 0;
         // The walk ends near the middle of the field: place the sprinkler here (Natro's walk to a corner climbs the hedge).
@@ -464,9 +533,14 @@ final class Engine implements Runnable {
         // buff row didn't show made the route run on past the pad, and the search then went the wrong way
         stopKeys = null; padSeenAt = 0;
         java.util.function.BooleanSupplier atPad = () -> { Vision.Result r = Monitor.last; long ft = Monitor.lastTime; boolean ok = r != null && SystemClock.uptimeMillis() - ft < 400 && ownPadWithPollen(r); if (ok) padSeenAt = ft; return ok; };
-        if (run(pine ? Moves.natroPineHome(p.hiveSlot, p.moveSpeed) : route("wf-" + p.field), "walk home", atPad)) Log.add("hive: own pad's prompt seen on the way, stopped the walk there");
+        String wf = routeSource("wf-" + p.field);
+        boolean cHome = p.cannonHome && !cannonHomeFailed && Routes.hasCannonHome(wf);
+        if (cHome) nav = "Natro path: " + fname + " → cannon → glide → hive pads";
+        List<Moves.Step> home = cHome ? Routes.steps(wf, p.hiveSlot, p.moveSpeed, true) : pine ? Moves.natroPineHome(p.hiveSlot, p.moveSpeed) : Routes.steps(wf, p.hiveSlot, p.moveSpeed);
+        if (run(home, cHome ? "cannon home" : "walk home", atPad)) Log.add("hive: own pad's prompt seen on the way, stopped the walk there");
         nav = "Finding own hive pad";
-        natroFindHive();
+        try { natroFindHive(); }
+        catch (Recover r) { if (cHome) { cannonHomeFailed = true; Log.add("cannon home: didn't land by the hives, walking home from now on (this run)"); } throw r; }
         if (p.autoConvert) { phase("Converting", "convert"); convert(); tripConverted = true; }
     }
 
@@ -667,6 +741,18 @@ final class Engine implements Runnable {
                 || (x.prompt == Vision.Prompt.BANNER_BLUE && bagKnown(x) && x.pollen < 1));
     }
 
+    /** Walk `steps` × 2 tiles along the hive row, stopping each time long enough for a pad's prompt to appear. */
+    private boolean stepSearch(Moves.Key k, int steps) {
+        decide("Finding hive", "Fast sweep missed the pad; checking the row 2 tiles at a time.", "no hive prompt while walking", "stop on our pad", 0.6);
+        Log.add("hive: fast sweep missed it, searching the row 2 tiles at a time");
+        for (int i = 0; i < steps; i++) {
+            checkpoint();
+            if (waitFor(this::ownPadWithPollen, 500) != null) { Log.add("hive: found own pad on the step-by-step search (" + i + " steps)"); return true; }
+            in.hold(MacroService.set(new Moves.Key[]{k}), Moves.tileMs(2, p.moveSpeed));
+        }
+        return waitFor(this::ownPadWithPollen, 600) != null;
+    }
+
     /** Natro nm_findHiveSlot: if our hive prompt isn't up, walk Left up to 15 s until it is; confirm 0.5 s later and
      *  step back Right 1.5 tiles if overrun (≤10 times). */
     private void natroFindHive() {
@@ -685,6 +771,10 @@ final class Engine implements Runnable {
                 if (found) { stopKeys = new Moves.Key[]{Moves.Key.D}; stoppedAt = SystemClock.uptimeMillis(); }
                 checkpoint();
             }
+            // The prompt only shows a moment after stepping on a pad: walking past at full speed missed our own pad
+            // with "Make Honey" in plain view (S23 2026-11-25, Rose: stopped on the pad afterwards, prompt read 100%).
+            // Stop and look: 2 tiles at a time back along the row, waiting for the prompt each time.
+            if (!found) found = stepSearch(Moves.Key.A, 32);
             if (!found) throw new Recover("own hive not found along the hive row");
         }
         if (padHere()) { Log.add("hive: found own pad"); return; }
@@ -838,11 +928,7 @@ final class Engine implements Runnable {
                 ownsHive ? ", we own a hive" : p.padZoomStep > 0 ? ", this device's pad step " + p.padZoomStep : "", pr != null ? ", " + pr.prompt + " prompt" : ""));
         if (spawn) {
             decide("Walking to hive", "Respawned at the central spawn; walking to the hive pad.", String.format(Locale.US, "hive view %.2f", f), "face the hive from the pad", 0.8);
-            run(Moves.natroSpawnToHive(p.hiveSlot, p.moveSpeed), "spawn to hive");
-            sleep(500);
-            for (int i = 0; i < 20; i++) { in.key(android.view.KeyEvent.KEYCODE_O, 60); SystemClock.sleep(70); }
-            sleep(500);
-            f = zoomToHive();
+            f = walkSpawnToHive();
             if (f >= FACING_PAD && zoomStep < step0) learnPadStep(zoomStep, "after walking from the spawn");   // closer now: it was the spawn
             else if (far && f < FACING_PAD) {   // the walk lost the hives: the respawn had put us on our pad after all
                 learnPadStep(step0, "the spawn walk lost the hives, so the respawn was on our pad");
@@ -851,6 +937,15 @@ final class Engine implements Runnable {
         } else if (f >= FACING_PAD && (ownsHive || pr != null)) learnPadStep(step0, ownsHive ? "we own a hive" : "our Make Honey prompt is up");
         if (f < FACING_PAD) throw new Recover(String.format(Locale.US, "could not find the hives with the camera (guided, best %.2f)", f));
         decideFacing(f, bestTurn);
+    }
+
+    /** Natro's walk from the central spawn to our slot, then zoom out and back in to the best hive view. */
+    private double walkSpawnToHive() {
+        run(Moves.natroSpawnToHive(p.hiveSlot, p.moveSpeed), "spawn to hive");
+        sleep(500);
+        for (int i = 0; i < 20; i++) { in.key(android.view.KeyEvent.KEYCODE_O, 60); SystemClock.sleep(70); }
+        sleep(500);
+        return zoomToHive();
     }
 
     /** We own a hive in this server (claimed it, saw its prompt, or converted at it): respawns land on its pad. A
@@ -1255,8 +1350,13 @@ final class Engine implements Runnable {
      *  base-speed walking. The key stays pressed (holdUntil) while distance is integrated every 150 ms at the live
      *  Haste speed, and lifts when the distance is covered — so Haste gained or lost mid-walk is matched. If the stack
      *  count can't be read for >1 s, it stops and waits (max 60 s) until it can, or Haste wears off. */
+    /** Cannon launch + glide: keys are held for exactly Natro's times. No Haste distance correction (in the air the
+     *  waits are time, not distance: live, Haste x1.1-1.7 stretched them and landings changed run to run) and no
+     *  stuck-guard (the sky barely moves on screen; its jump opened/closed the glider mid-flight, S23 2026-11-25). */
+    private volatile boolean flight;
     private boolean walkHold(Moves.Step s) {
         java.util.EnumSet<Moves.Key> keys = MacroService.set(s.keys);
+        if (flight) { checkpoint(); return in.hold(keys, Math.round(s.count * s.tiles)); }
         final double[] left = {s.count * s.tiles};          // ms of base-speed walking still to go
         final double total = s.count * s.tiles; final double[] moved = {0};   // ms of base-speed walking seen to move
         final boolean[] walled = {false};
@@ -1852,6 +1952,33 @@ final class Engine implements Runnable {
     }
 
     /** A Natro walking route from assets/paths (walk branch), for this hive slot and speed. */
+    /** E at the Red Cannon, until its "Fire" prompt goes away (= launched); 3 tries, else walk from now on. */
+    /** Steps with their first `ms` of waiting/holding removed (already spent), keeping each step's keys. */
+    static List<Moves.Step> minusMs(List<Moves.Step> steps, long ms) {
+        List<Moves.Step> o = new java.util.ArrayList<>();
+        for (Moves.Step s : steps) {
+            if (ms > 0 && (s.type == 'H' || s.type == 'P') && s.count > 0) {
+                long cut = Math.min(ms, s.count); ms -= cut;
+                if (s.count - cut >= 10) o.add(new Moves.Step(s.type, s.keys, s.tiles, (int) (s.count - cut), s.label));
+                continue;
+            }
+            o.add(s);
+        }
+        return o;
+    }
+
+    /** Cannon routes: the glide missed once this run (walk from then on); this trip went by cannon. */
+    private boolean cannonFailed, cannonTrip, cannonHomeFailed;
+    /** Of 6 fresh frames, how many show red flowers under the player. */
+    private int redFrames() {
+        int n = 0; long since = SystemClock.uptimeMillis();
+        for (int i = 0; i < 6; i++) { Vision.Result r = Monitor.fresh(since, 800); if (r == null) break; since = Monitor.lastTime; if (r.field == Vision.Field.OTHER_FIELD) n++; }
+        return n;
+    }
+    private String routeSource(String file) {
+        try (java.io.InputStream is = in.getAssets().open("paths/" + file + ".ahk")) { return new String(readAll(is), java.nio.charset.StandardCharsets.UTF_8); }
+        catch (Exception e) { throw new Recover("route " + file + " unreadable: " + e.getMessage()); }
+    }
     private List<Moves.Step> route(String file) {
         try (java.io.InputStream is = in.getAssets().open("paths/" + file + ".ahk")) {
             return Routes.steps(new String(readAll(is), java.nio.charset.StandardCharsets.UTF_8), p.hiveSlot, p.moveSpeed);
@@ -2081,6 +2208,17 @@ final class Engine implements Runnable {
     }
     private void farmLoop(List<Moves.Step> sk) {
         Vision.Result r0 = waitFor(this::bagKnown, 4000);
+        // After a cannon trip, any field: the Pollen counter must start rising once the tool swings (white/yellow fields
+        // have no colour check, and a failed launch farmed by the hives at 0 pollen, S23 2026-11-25)
+        if (cannonTrip) {
+            long t0 = SystemClock.uptimeMillis();
+            while (SystemClock.uptimeMillis() - t0 < 8000 && Monitor.pollenChanged <= t0) { checkpoint(); sleep(300); }
+            if (Monitor.pollenChanged <= t0) {
+                cannonFailed = true; Log.add("cannon: no pollen coming in after the glide: not in " + Routes.name(p.field) + ", walking from now on (this run)");
+                throw new Recover("no pollen after the cannon glide");
+            }
+            Log.add("cannon: pollen coming in, landed in a field");
+        }
         if (r0 == null && !noHudNow) { pause("Backpack unreadable on arrival"); checkpoint(); throw new Recover("unreadable"); }
         // Make sure we landed in PINE TREE (blue/white flowers), not a neighbouring field, before farming.
         int[] seen = Routes.blueField(p.field) ? fieldFrames() : new int[]{6, 0};   // other fields: no colour check (the 60 s no-pollen reset still applies)

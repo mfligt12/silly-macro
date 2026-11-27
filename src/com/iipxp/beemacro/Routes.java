@@ -10,8 +10,8 @@ import java.util.regex.Pattern;
 
 /**
  * Natro Macro walking routes (NatroTeam/NatroMacro paths/gtf-*.ahk = hive → field, wf-*.ahk = field → hive,
- * GPL-3.0), run from their original files in assets/paths. Always the WALK branch: MoveMethod = "Walk" and
- * HiveBees = 0 (the cannon glide fails with Shift Lock on the tablet). Reads the subset those files use:
+ * GPL-3.0), run from their original files in assets/paths. The WALK branch (MoveMethod = "Walk", HiveBees = 0), or
+ * with Cannon routes on the CANNON branch where the file has one (the glide is timed, so arrival is checked). Reads the subset those files use:
  * nm_gotoramp(), nm_Walk(tiles, key[, key]), send "{" Key " down}" / "{space}" / "{e down}" / "{" RotRight " 2}",
  * Walk(tiles) with keys held, (Hyper)Sleep, if/else, switch HiveSlot { case 3: … default: … }, loop n { }.
  * Pure Java, so the desktop self-test runs it ("X" steps carry an Android key code: 33 = E).
@@ -45,8 +45,18 @@ public final class Routes {
     public static int index(String key) { for (int i = 0; i < FIELDS.length; i++) if (FIELDS[i][0].equals(key)) return i; return 0; }
     /** Fields whose flowers are blue/white like Pine Tree: the colour-based field guard understands these. */
     public static boolean blueField(String key) { return key.equals("pinetree") || key.equals("blueflower") || key.equals("bamboo"); }
+    /** Red-flower fields (red hive fields): the cannon landing check looks for red flowers there. */
+    public static boolean redField(String key) { return key.equals("rose") || key.equals("strawberry") || key.equals("pepper") || key.equals("mushroom"); }
 
-    public static List<Moves.Step> steps(String source, int hiveSlot, double moveSpeed) {
+    public static List<Moves.Step> steps(String source, int hiveSlot, double moveSpeed) { return steps(source, hiveSlot, moveSpeed, false); }
+    /** The file has Natro's Red Cannon branch (12 of the 17 field paths do). */
+    /** A field → hive path with a cannon branch (Natro: Pine Tree with 25+ bees, Stump's yellow cannon with 12+). */
+    /** Space taps on cannon glides: press and gap, ms (a Roblox frame is ~16 ms; the press must land in one). */
+    public static int TAP_MS = 35, GAP_MS = 25;
+    public static boolean hasCannonHome(String source) { return source.toLowerCase(Locale.US).contains("cannon"); }
+    public static boolean hasCannon(String source) { return source.matches("(?is).*MoveMethod\s*=\s*\"Cannon\".*"); }
+    /** cannon = take the MoveMethod = "Cannon" branch: ramp → walk up to the Red Cannon until its prompt → launch + glide. */
+    public static List<Moves.Step> steps(String source, int hiveSlot, double moveSpeed, boolean cannon) {
         List<String> ls = new ArrayList<>();
         for (String l : source.replace("﻿", "").split("\r?\n")) {
             int c = l.indexOf(';');
@@ -55,19 +65,20 @@ public final class Routes {
             if (!l.isEmpty()) ls.add(l);
         }
         List<Moves.Step> out = new ArrayList<>();
-        new Run(hiveSlot, moveSpeed, out).block(ls, 0, ls.size());
+        Run run = new Run(hiveSlot, moveSpeed, out); run.cannon = cannon; run.block(ls, 0, ls.size());
         return out;
     }
 
     private static final Pattern IF = Pattern.compile("(?i)if\\s*\\((.*)\\)\\s*\\{?");
     private static final Pattern ELSE = Pattern.compile("(?i)\\}?\\s*else\\s*\\{?");
-    private static final Pattern CALL = Pattern.compile("(?i)(nm_walk|walk|hypersleep|sleep|nm_gotoramp|send|sendinput)\\s*\\((.*)\\)");
+    private static final Pattern CALL = Pattern.compile("(?i)(nm_walk|walk|hypersleep|sleep|nm_gotoramp|nm_gotocannon|send|sendinput)\\s*\\((.*)\\)");
     private static final Pattern CMD = Pattern.compile("(?i)(send|sendinput|sleep)\\s+(.+)");
     private static final Pattern BRACE = Pattern.compile("\\{\\s*(\\w+)(?:\\s+(\\w+))?\\s*\\}");
 
     private static final class Run {
         final int slot; final double ms; final List<Moves.Step> out;
         final EnumSet<Moves.Key> held = EnumSet.noneOf(Moves.Key.class);
+        boolean cannon;
         Run(int slot, double ms, List<Moves.Step> out) { this.slot = slot; this.ms = ms; this.out = out; }
 
         void block(List<String> ls, int from, int to) {
@@ -100,21 +111,36 @@ public final class Routes {
                     }
                     i = end;
                 } else if (l.toLowerCase(Locale.US).matches("loop\\s+\\d+\\s*\\{?")) {
+                    if (!l.endsWith("{") && (i + 1 >= to || !ls.get(i + 1).startsWith("{"))) {   // loop n + one line, no braces
+                        int n = Integer.parseInt(l.replaceAll("[^\\d]", ""));
+                        for (int k = 0; k < n; k++) block(ls, i + 1, i + 2);
+                        i++; continue;
+                    }
                     int open = l.endsWith("{") ? i : i + 1, end = close(ls, open);
                     int n = Integer.parseInt(l.replaceAll("[^\\d]", ""));
                     for (int k = 0; k < n; k++) block(ls, open + 1, end);
                     i = end;
                 } else if (l.toLowerCase(Locale.US).startsWith("setkeydelay")) {
                     // timing between AutoHotkey key sends: not needed here
-                } else if ((m = CALL.matcher(l)).matches()) call(m.group(1).toLowerCase(Locale.US), m.group(2), l);
+                } else if (multi(l)) { for (String part : args(l)) { Matcher pm = CALL.matcher(part.trim()); pm.matches(); call(pm.group(1).toLowerCase(Locale.US), pm.group(2), part.trim()); } }
+                else if ((m = CALL.matcher(l)).matches()) call(m.group(1).toLowerCase(Locale.US), m.group(2), l);
                 else if ((m = CMD.matcher(l)).matches()) call(m.group(1).toLowerCase(Locale.US), m.group(2), l);
                 else throw new IllegalArgumentException("can't read: " + l);
             }
         }
 
+        /** "send(…), Sleep(50)": several calls on one line, split at top-level commas. */
+        static boolean multi(String l) {
+            String[] parts = args(l);
+            if (parts.length < 2) return false;
+            for (String p : parts) if (!CALL.matcher(p.trim()).matches()) return false;
+            return true;
+        }
+
         void call(String fn, String arg, String line) {
             switch (fn) {
                 case "nm_gotoramp": out.addAll(Moves.natroToRamp(slot, ms)); return;
+                case "nm_gotocannon": out.addAll(Moves.natroToCannon(ms)); return;
                 case "nm_walk": {
                     String[] a = args(arg);
                     Moves.Key[] k = new Moves.Key[a.length - 1];
@@ -146,8 +172,15 @@ public final class Routes {
                 if (k.equals("rotright") || k.equals("rotleft")) { int n = what.isEmpty() ? 1 : Integer.parseInt(what); out.add(new Moves.Step('R', null, 0, k.equals("rotright") ? n : -n, null)); }
                 else if (k.equals("space") || k.equals("sc_space")) {
                     if (what.equals("down")) held.add(Moves.Key.SPACE); else if (what.equals("up")) held.remove(Moves.Key.SPACE);
-                    else for (int n = what.isEmpty() ? 1 : Integer.parseInt(what); n > 0; n--) { EnumSet<Moves.Key> j = EnumSet.copyOf(held.isEmpty() ? EnumSet.of(Moves.Key.SPACE) : held); j.add(Moves.Key.SPACE); out.add(new Moves.Step('H', j.toArray(new Moves.Key[0]), 1.0, 100, null)); }
+                    else for (int n = what.isEmpty() ? 1 : Integer.parseInt(what); n > 0; n--) {
+                        EnumSet<Moves.Key> j = EnumSet.copyOf(held.isEmpty() ? EnumSet.of(Moves.Key.SPACE) : held); j.add(Moves.Key.SPACE);
+                        // cannon glides: AutoHotkey's {space 2} is two near-instant taps; 100 ms holds opened the glider
+                        // ~200 ms late and the glide landed beside the field (S23 2026-11-25). Walks keep their 100 ms jumps.
+                        out.add(new Moves.Step('H', j.toArray(new Moves.Key[0]), 1.0, cannon ? TAP_MS : 100, null));
+                        if (cannon) hold(GAP_MS);
+                    }
                 } else if (k.equals("e") || k.equals("sc_e")) { if (!what.equals("up")) out.add(new Moves.Step('X', null, 0, 33, "E")); }
+                else if (k.equals("sc_lshift") || k.equals("lshift") || k.equals("shift")) { if (!what.equals("up")) out.add(new Moves.Step('X', null, 0, 59, "Shift")); }   // shift lock toggle
                 else {
                     Moves.Key d = dir(b.group(1), line);
                     if (what.equals("down")) held.add(d); else if (what.equals("up")) held.remove(d); else throw new IllegalArgumentException("can't read: " + line);
@@ -174,9 +207,9 @@ public final class Routes {
                     if (!m.matches()) throw new IllegalArgumentException("can't read condition: " + c);
                     String var = m.group(1).toLowerCase(Locale.US), op = m.group(2), val = m.group(3);
                     boolean r;
-                    if (var.equals("movemethod")) r = op.equals("=") && val.equalsIgnoreCase("walk");
+                    if (var.equals("movemethod")) r = op.equals("=") && val.equalsIgnoreCase(cannon ? "cannon" : "walk");
                     else if (var.equals("hivebees") || var.equals("hiveslot")) {
-                        double x = var.equals("hivebees") ? 0 : slot, y = Double.parseDouble(val);
+                        double x = var.equals("hivebees") ? (cannon ? 35 : 0) : slot, y = Double.parseDouble(val);   // cannon: Natro's 12/25-bee cannon branches
                         r = op.equals("=") ? x == y : op.equals("<") ? x < y : op.equals(">") ? x > y : op.equals("<=") ? x <= y : x >= y;
                     } else throw new IllegalArgumentException("unknown value " + m.group(1) + " in: " + c);
                     all &= r;

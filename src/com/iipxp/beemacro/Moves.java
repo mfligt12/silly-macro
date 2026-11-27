@@ -100,6 +100,13 @@ public final class Moves {
     private Moves script(String name) { out.add(new Step('Q', null, 0, RecordedKeys.durationMs(RecordedKeys.get(name)), name)); return this; }
 
     /** nm_gotoRamp: from the hive pad (camera facing the hive, Shift Lock on) forward 5, then right along the hives. */
+    /** Natro nm_gotoCannon from the bottom of the ramp: hop right (space + right 100 ms), walk right 2 tiles, right +
+     *  forward 1.8 tiles onto the cannon's platform, then keep walking right until "Fire the Red Cannon" shows (10 s).
+     *  (A plain walk right without the forward step missed the platform 3 times in 4 on the S23, 2026-11-25.) */
+    public static List<Step> natroToCannon(double ms) {
+        Moves m = new Moves(); m.out.add(new Step('H', new Key[]{D, Key.SPACE}, 1.0, 100, null));
+        return m.wk(2, ms, D).wk(1.8, ms, D, W).until("cannon", 10_000, D).out;
+    }
     public static List<Step> natroToRamp(int hiveSlot, double ms) { return new Moves().wk(5, ms, W).wk(9.2 * hiveSlot - 4, ms, D).out; }
 
     /** Natro slotMove: from the central spawn (camera facing the hives) to the pad of hive slot 1-6. */

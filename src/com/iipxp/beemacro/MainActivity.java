@@ -589,6 +589,12 @@ public class MainActivity extends Activity {
         st.setOnClickListener(v -> { int i = java.util.Arrays.asList(Profile.SPRINKLERS).indexOf(p.sprinklerType); p.sprinklerType = Profile.SPRINKLERS[(i + 1) % Profile.SPRINKLERS.length]; App.save(this); st.setText("Sprinkler: " + p.sprinklerType); });
         sp.addView(st);
         sp.addView(stepper("Sprinkler hotbar slot (key)", () -> "" + p.sprinklerSlot, d -> p.sprinklerSlot = clamp(p.sprinklerSlot + d, 1, 7)));
+        LinearLayout gf = card("Getting to the field");
+        gf.addView(toggle("Use the Red Cannon (faster; walks if the glide misses)", p.cannonRoutes, on -> p.cannonRoutes = on));
+        gf.addView(toggle("Cannon back to the hive too (Pine Tree, Stump; walks elsewhere)", p.cannonHome, on -> p.cannonHome = on));
+        gf.addView(tv("Natro's cannon paths for 12 fields: walk up the ramp to the Red Cannon, launch and glide. The landing is checked; "
+                + "a missed glide walks for the rest of the run. Dandelion, Sunflower, Mushroom, Pepper and Coconut always walk. "
+                + "The way home has a cannon only from Pine Tree (25+ bees) and Stump (yellow cannon, 12+ bees); if it doesn't land by the hives it searches the row and walks home next time.", 11, DIM));
         LinearLayout cv = card("Conversion");
         cv.addView(toggle("Automatic conversion", p.autoConvert, on -> p.autoConvert = on));
         cv.addView(toggle("Automatic return to field", p.autoReturn, on -> p.autoReturn = on));

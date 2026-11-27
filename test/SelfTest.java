@@ -234,6 +234,26 @@ public class SelfTest {
             }
             check(named == 0 && leftToken, "live Rose frames: nothing named from wiki images alone (" + named + "), the red token on the left is proposed (" + leftToken + ")");
         }
+        {   // cannon routes: the cannon branch reads for every field that has one (walk up to the cannon, launch, glide);
+            // fields without one have none; the walk branch is unchanged
+            int withCannon = 0, ok = 0; boolean walkSame = true;
+            for (String[] fl : com.iipxp.beemacro.Routes.FIELDS) {
+                String csrc = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("assets/paths/gtf-" + fl[0] + ".ahk")), "UTF-8");
+                if (!com.iipxp.beemacro.Routes.hasCannon(csrc)) continue;
+                withCannon++;
+                java.util.List<Moves.Step> c = com.iipxp.beemacro.Routes.steps(csrc, 3, 33.35, true);
+                boolean toCannon = c.stream().anyMatch(cs -> cs.type == 'U' && "cannon".equals(cs.label)), fire = c.stream().anyMatch(cs -> cs.type == 'X');
+                if (toCannon && fire) ok++;
+                walkSame &= com.iipxp.beemacro.Routes.steps(csrc, 3, 33.35).stream().noneMatch(cs -> cs.type == 'U');
+            }
+            String wp = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("assets/paths/wf-pinetree.ahk")), "UTF-8");
+            java.util.List<Moves.Step> ph = com.iipxp.beemacro.Routes.steps(wp, 3, 33.35, true), pw = com.iipxp.beemacro.Routes.steps(wp, 3, 33.35);
+            boolean pineCannonHome = ph.stream().filter(cs -> cs.type == 'X').count() >= 3 && pw.stream().noneMatch(cs -> cs.type == 'X');   // shift, E, shift
+            String ws = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("assets/paths/wf-stump.ahk")), "UTF-8");
+            boolean stumpOk = com.iipxp.beemacro.Routes.steps(ws, 3, 33.35, true).size() > 0 && com.iipxp.beemacro.Routes.steps(ws, 3, 33.35).size() > 0;
+            check(pineCannonHome && stumpOk, "cannon home: Pine Tree cannon path reads (shift lock, fire E, glide), its walk branch has no cannon; Stump reads both ways");
+            check(withCannon == 12 && ok == 12 && walkSame, "cannon routes: " + ok + "/" + withCannon + " cannon paths read (walk up to the Red Cannon, fire with E); the walk branch never uses the cannon");
+        }
         Profile rp = new Profile();
         check(Detector.priority(rp, Detector.Cat.TOKEN, "Inferno") == rp.prioToken, "blue hive: Inferno uses the token category priority");
         rp.applyRedHive();
