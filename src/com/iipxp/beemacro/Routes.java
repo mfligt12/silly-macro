@@ -53,6 +53,30 @@ public final class Routes {
     /** A field → hive path with a cannon branch (Natro: Pine Tree with 25+ bees, Stump's yellow cannon with 12+). */
     /** Space taps on cannon glides: press and gap, ms (a Roblox frame is ~16 ms; the press must land in one). */
     public static int TAP_MS = 35, GAP_MS = 25;
+    /** Label of a cannon path's "keys held for a time" step (see Run.hold). */
+    public static final String TIMED = "timed";
+    /** Per-field glide trim, "rose:120,pinetree:-80" (ms added to the field's longest glide wait). */
+    public static int trimFor(String trims, String field) {
+        if (trims == null) return 0;
+        for (String kv : trims.split(",")) { String[] a = kv.trim().split(":"); if (a.length == 2 && a[0].trim().equals(field)) try { return Integer.parseInt(a[1].trim()); } catch (NumberFormatException ignored) { } }
+        return 0;
+    }
+    public static String withTrim(String trims, String field, int ms) {
+        StringBuilder b = new StringBuilder();
+        if (trims != null) for (String kv : trims.split(",")) { String[] a = kv.trim().split(":"); if (a.length == 2 && !a[0].trim().equals(field)) b.append(b.length() == 0 ? "" : ",").append(kv.trim()); }
+        if (ms != 0) b.append(b.length() == 0 ? "" : ",").append(field).append(':').append(ms);
+        return b.toString();
+    }
+    /** Glide steps with `ms` added to the longest timed wait (the glide itself), never below 100 ms. */
+    public static List<Moves.Step> trimmed(List<Moves.Step> steps, int ms) {
+        if (ms == 0) return steps;
+        int best = -1;
+        for (int i = 0; i < steps.size(); i++) { Moves.Step s = steps.get(i); if ((s.type == 'P' || TIMED.equals(s.label)) && (best < 0 || s.count > steps.get(best).count)) best = i; }
+        if (best < 0) return steps;
+        List<Moves.Step> o = new ArrayList<>(steps); Moves.Step s = o.get(best);
+        o.set(best, new Moves.Step(s.type, s.keys, s.tiles, Math.max(100, s.count + ms), s.label));
+        return o;
+    }
     public static boolean hasCannonHome(String source) { return source.toLowerCase(Locale.US).contains("cannon"); }
     public static boolean hasCannon(String source) { return source.matches("(?is).*MoveMethod\s*=\s*\"Cannon\".*"); }
     /** cannon = take the MoveMethod = "Cannon" branch: ramp → walk up to the Red Cannon until its prompt → launch + glide. */
@@ -155,9 +179,11 @@ public final class Routes {
         }
 
         /** Time passing: with keys down the character keeps walking (and jumping), else it waits. */
+        /** Time passing with keys held. In cannon paths these are flight/launch times, labelled TIMED: played for
+         *  exactly that long (no Haste distance correction, no stuck-guard), unlike nm_Walk distances. */
         void hold(int ms) {
             if (held.isEmpty()) out.add(new Moves.Step('P', null, 0, ms, null));
-            else out.add(new Moves.Step('H', held.toArray(new Moves.Key[0]), 1.0, ms, null));
+            else out.add(new Moves.Step('H', held.toArray(new Moves.Key[0]), 1.0, ms, cannon ? TIMED : null));
         }
 
         void send(String arg, String line) {

@@ -589,12 +589,29 @@ public class MainActivity extends Activity {
         st.setOnClickListener(v -> { int i = java.util.Arrays.asList(Profile.SPRINKLERS).indexOf(p.sprinklerType); p.sprinklerType = Profile.SPRINKLERS[(i + 1) % Profile.SPRINKLERS.length]; App.save(this); st.setText("Sprinkler: " + p.sprinklerType); });
         sp.addView(st);
         sp.addView(stepper("Sprinkler hotbar slot (key)", () -> "" + p.sprinklerSlot, d -> p.sprinklerSlot = clamp(p.sprinklerSlot + d, 1, 7)));
+        LinearLayout rp = card("Recommended pattern");
+        String[] rec = Patterns.recommend(p.redHive(), p.field);
+        rp.addView(tv((p.redHive() ? "Red" : "Blue") + " hive · " + Routes.name(p.field) + ": " + rec[0] + (rec[0].equals("Skillet") ? "" : " " + rec[1] + " ×" + rec[2]), 15, TXT));
+        rp.addView(tv(rec[3] + " Now: " + p.pattern + (p.pattern.equals("Skillet") ? "" : " " + p.patternSize + " ×" + p.patternWidth) + ".", 12, DIM));
+        rp.addView(button("Use the recommended pattern", PURPLE, v -> {
+            p.pattern = rec[0]; p.patternSize = rec[1]; p.patternWidth = Integer.parseInt(rec[2]); App.save(this);
+            if (MacroService.inst != null) MacroService.inst.restyle();
+            toast("Pattern: " + rec[0] + (rec[0].equals("Skillet") ? "" : " " + rec[1] + " ×" + rec[2])); recreate();
+        }));
         LinearLayout gf = card("Getting to the field");
         gf.addView(toggle("Use the Red Cannon (faster; walks if the glide misses)", p.cannonRoutes, on -> p.cannonRoutes = on));
+        gf.addView(stepper("Glide trim for " + Routes.name(p.field), () -> { int t = Routes.trimFor(p.cannonTrim, p.field); return (t > 0 ? "+" : "") + t + " ms"; },
+                d -> p.cannonTrim = Routes.withTrim(p.cannonTrim, p.field, Math.max(-1500, Math.min(1500, Routes.trimFor(p.cannonTrim, p.field) + d * 50)))));
+        gf.addView(tv("Lands short of the field? Add time. Flies past it? Take time away. Saved per field (here: the field set now).", 11, DIM));
         gf.addView(toggle("Cannon back to the hive too (Pine Tree, Stump; walks elsewhere)", p.cannonHome, on -> p.cannonHome = on));
         gf.addView(tv("Natro's cannon paths for 12 fields: walk up the ramp to the Red Cannon, launch and glide. The landing is checked; "
                 + "a missed glide walks for the rest of the run. Dandelion, Sunflower, Mushroom, Pepper and Coconut always walk. "
                 + "The way home has a cannon only from Pine Tree (25+ bees) and Stump (yellow cannon, 12+ bees); if it doesn't land by the hives it searches the row and walks home next time.", 11, DIM));
+        LinearLayout pz = card("When the macro pauses");
+        pz.addView(stepper("Resume by itself after", () -> p.autoResumeSec == 0 ? "never" : p.autoResumeSec + " s", d -> {
+            int[] o = {0, 30, 60, 90, 120, 300}; int i = 0; for (int k = 0; k < o.length; k++) if (o[k] == p.autoResumeSec) i = k;
+            p.autoResumeSec = o[Math.max(0, Math.min(o.length - 1, i + d))]; }));
+        pz.addView(tv("Pauses the macro makes itself (a check failed, the bag isn't readable, it couldn't find the hive…) carry on after this. Your own Pause button always waits for you. Overnight mode never pauses at all.", 11, DIM));
         LinearLayout cv = card("Conversion");
         cv.addView(toggle("Automatic conversion", p.autoConvert, on -> p.autoConvert = on));
         cv.addView(toggle("Automatic return to field", p.autoReturn, on -> p.autoReturn = on));

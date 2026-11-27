@@ -132,17 +132,27 @@ final class Engine implements Runnable {
     private void pauseNow(String why) {
         reason = why; paused = true; stats.interruptions++;
         in.emergencyRelease();
-        Log.add("PAUSED: " + why);
+        // The macro's own pauses (not your Pause button, not "Auto return is off") resume by themselves after
+        // Profile.autoResumeSec: nobody is there to press Resume (Discord 2026-11-26: "always pauses after convert",
+        // "it pauses overnight and I can't unpause it cause I'm sleeping"). Overnight mode already never pauses.
+        boolean own = Thread.currentThread() == worker && !why.startsWith("Auto return") && !why.startsWith("Battery");
+        autoResumeAt = own && p.autoResumeSec > 0 ? SystemClock.uptimeMillis() + p.autoResumeSec * 1000L : 0;
+        Log.add("PAUSED: " + why + (autoResumeAt > 0 ? " (resuming by itself in " + p.autoResumeSec + " s)" : ""));
         hook("problem", "⏸ Paused", why, Webhook.GOLD, true);
     }
-    void resume() { if (done) return; reason = ""; paused = false; Log.add("resumed"); }
+    void resume() { if (done) return; reason = ""; paused = false; autoResumeAt = 0; Log.add("resumed"); }
+    /** Uptime at which the current (macro-made) pause ends by itself; 0 = waits for you. */
+    private volatile long autoResumeAt;
     void stop(String why) { reason = why; stopped = true; paused = false; in.emergencyRelease(); Log.add("STOP: " + why); }
 
     private void checkpoint() {
         if (stopped) throw new Stopped();
         if (paused) {
             String ph = phase; phase = "Paused";
-            while (paused && !stopped) SystemClock.sleep(50);
+            while (paused && !stopped) {
+                SystemClock.sleep(50);
+                if (autoResumeAt > 0 && SystemClock.uptimeMillis() >= autoResumeAt) { Log.add("pause: resuming by itself after " + p.autoResumeSec + " s"); resume(); }
+            }
             if (stopped) throw new Stopped();
             phase = ph;
         }
@@ -472,14 +482,18 @@ final class Engine implements Runnable {
                 for (int i = 0; i < cs.size(); i++) { Moves.Step s = cs.get(i); if (u < 0 && s.type == 'U' && "cannon".equals(s.label)) u = i; else if (u >= 0 && fire < 0 && s.type == 'X' && "E".equals(s.label)) fire = i; }
                 if (u < 0 || fire < 0) run(cs, "cannon to " + fname);
                 else {
+                    Log.add("cannon: approach (ramp → Red Cannon) for " + fname);
                     run(new java.util.ArrayList<>(cs.subList(0, u + 1)), "to the Red Cannon");
+                    Log.add("cannon: at the cannon (its Fire prompt is up)");
                     // Natro: E, and the glide runs straight on, timed from the E press (waiting to see the launch
                     // first made it late; the screen lags ~0.2 s). ~0.7 s in (before the glider opens), make sure the
                     // cannon's prompt is gone, i.e. we really launched; if not, walk from now on.
                     long t0 = SystemClock.uptimeMillis();
                     checkpoint();
                     in.key(android.view.KeyEvent.KEYCODE_E, 80);
-                    List<Moves.Step> rest = minusMs(new java.util.ArrayList<>(cs.subList(fire + 1, cs.size())), SystemClock.uptimeMillis() - t0);
+                    int trim = Routes.trimFor(p.cannonTrim, p.field);
+                    List<Moves.Step> rest = Routes.trimmed(minusMs(new java.util.ArrayList<>(cs.subList(fire + 1, cs.size())), SystemClock.uptimeMillis() - t0), trim);
+                    Log.add("cannon: fired (E)" + (trim != 0 ? ", glide trim " + (trim > 0 ? "+" : "") + trim + " ms" : ""));
                     int k = 0; long acc = 0;
                     while (k < rest.size() && acc < 600 && (rest.get(k).type == 'H' || rest.get(k).type == 'P')) { acc += rest.get(k).count; k++; }
                     flight = true;
@@ -489,6 +503,7 @@ final class Engine implements Runnable {
                         cannonFailed = true;
                         throw new Recover("cannon didn't fire (its prompt is still up): walking to the field from now on");
                     }
+                    Log.add("cannon: launch confirmed (the Fire prompt is gone)");
                     flight = true;
                     try { run(new java.util.ArrayList<>(rest.subList(k, rest.size())), "glide to " + fname); } finally { flight = false; }
                     Log.add("cannon: glide done (" + fname + ")");
@@ -514,6 +529,7 @@ final class Engine implements Runnable {
         }
         // The cannon glide is timed, so it can land in the next field: red fields are checked for red flowers too.
         // One miss = walk for the rest of this run.
+        if (cannon) Log.add("cannon: landing check for " + fname);
         if (cannon && !Routes.blueField(p.field) && Routes.redField(p.field) && redFrames() < 3) {
             cannonFailed = true; Log.add("cannon: landed without " + fname + "'s red flowers around: walking to the field from now on (this run)");
             throw new Recover("the cannon glide missed " + fname);
@@ -1356,7 +1372,7 @@ final class Engine implements Runnable {
     private volatile boolean flight;
     private boolean walkHold(Moves.Step s) {
         java.util.EnumSet<Moves.Key> keys = MacroService.set(s.keys);
-        if (flight) { checkpoint(); return in.hold(keys, Math.round(s.count * s.tiles)); }
+        if (flight || Routes.TIMED.equals(s.label)) { checkpoint(); return in.hold(keys, Math.round(s.count * s.tiles)); }
         final double[] left = {s.count * s.tiles};          // ms of base-speed walking still to go
         final double total = s.count * s.tiles; final double[] moved = {0};   // ms of base-speed walking seen to move
         final boolean[] walled = {false};
@@ -1683,6 +1699,14 @@ final class Engine implements Runnable {
         resetBagWatch();
         if (p.keyboard()) {
             for (int attempt = 0; attempt < 3; attempt++) if (respawnKeys()) { respawnFails = 0; return; }
+            // Is the key sender still there? It dies with Shizuku / Wireless debugging (Discord 2026-11-26: "can't reach
+            // the keyboard (Esc)", stops after 16 s). Restart it through Shizuku and try once more before giving up.
+            if (!Keys.ping()) {
+                boolean sh = ShizukuKeys.ready();
+                Log.add("respawn: the key sender isn't answering" + (sh ? ", restarting it through Shizuku: " + ShizukuKeys.start(in) : " and Shizuku isn't running"));
+                if (sh && Keys.connect(in) && respawnKeys()) { respawnFails = 0; return; }
+                if (!sh) { String m = "Shizuku stopped (it stops when Wireless debugging turns off), so the keyboard is gone. Open Shizuku, start it, then Silly Macro Home → step 2 and press Start."; stop(m); checkpoint(); }
+            }
             // keys not reaching Roblox looks like this too ("won't move, keeps trying to respawn"): stop with the fix
             // instead of looping forever (overnight turns pauses into retries)
             String fix = "Couldn't respawn: Roblox didn't react to the keyboard (Esc). Check Shizuku is running and press Home step 2, "
@@ -1790,13 +1814,18 @@ final class Engine implements Runnable {
         long t0 = SystemClock.uptimeMillis();
         int doneFrames = 0;
         int need = p.keyboard() ? 4 : 2;
+        double lowPct = startPct; long lowAt = t0;
         while (doneFrames < need) {
-            if (p.keyboard() && SystemClock.uptimeMillis() - t0 > p.convertTimeoutSec * 1000L) { Log.add("convert: time limit reached, moving on"); break; }
+            // Big bags convert for longer than the time limit: carry on while the bag is still going down (Discord
+            // 2026-11-26: "always pauses/stops after convert"); stop when it hasn't dropped for 60 s or after 20 min.
+            long nowC = SystemClock.uptimeMillis();
+            if (p.keyboard() && nowC - t0 > p.convertTimeoutSec * 1000L && (nowC - lowAt > 60_000 || nowC - t0 > 1_200_000)) { Log.add(String.format(Locale.US, "convert: time limit reached (bag not dropping for %d s), moving on", (nowC - lowAt) / 1000)); break; }
             if (SystemClock.uptimeMillis() - t0 > p.convertTimeoutSec * 1000L) { pause("Conversion not finished after " + p.convertTimeoutSec + " s"); checkpoint(); t0 = SystemClock.uptimeMillis(); }
             Vision.Result x = waitFor(this::bagKnown, 3000);
             watchScreen();
             if (x == null) continue;
             step = String.format(Locale.US, "Converting… backpack %.0f%%", x.pollen);
+            if (x.pollen < lowPct - 0.4) { lowPct = x.pollen; lowAt = SystemClock.uptimeMillis(); }
             doneFrames = x.pollen <= 0.5 && (p.keyboard() || (x.prompt != Vision.Prompt.TAP_RED && x.promptConf >= p.minConfidence)) ? doneFrames + 1 : 0;
         }
         stats.backpackPctCollected += startPct;
@@ -2217,7 +2246,7 @@ final class Engine implements Runnable {
                 cannonFailed = true; Log.add("cannon: no pollen coming in after the glide: not in " + Routes.name(p.field) + ", walking from now on (this run)");
                 throw new Recover("no pollen after the cannon glide");
             }
-            Log.add("cannon: pollen coming in, landed in a field");
+            Log.add("cannon: destination verified (pollen coming in on " + Routes.name(p.field) + ") - cannon route complete");
         }
         if (r0 == null && !noHudNow) { pause("Backpack unreadable on arrival"); checkpoint(); throw new Recover("unreadable"); }
         // Make sure we landed in PINE TREE (blue/white flowers), not a neighbouring field, before farming.
@@ -2349,6 +2378,8 @@ final class Engine implements Runnable {
     static int prioOf(Profile p, Detector.Det d) { return Detector.priority(p, d.cat, d.label); }
     /** Per-name collection results of this run (adaptive target choice, Profile.adaptiveTokens). */
     final Detector.Outcomes outcomes = new Detector.Outcomes();
+    /** Tokens (track ids) walked toward and not reached in the walk budget: not chased again (they float out of reach). */
+    private final java.util.Set<Integer> gaveUp = new java.util.HashSet<>();
 
     /** Best worthwhile token: CONFIRMED name (≥3 of 4 frames), not renamed, confident, visible now, in range;
      *  priority (red hive: flame / marks / red boosts by name) weighted by how often that token was really collected
@@ -2361,7 +2392,7 @@ final class Engine implements Runnable {
         java.util.List<Detector.Tracker.Track> cand = new java.util.ArrayList<>(); java.util.List<Integer> prs = new java.util.ArrayList<>();
         for (Detector.Tracker.Track t : Monitor.tracker.snapshot()) {
             Detector.Det d = t.d; int pr = Detector.priority(p, d.cat, d.label, buffs);
-            if (d.buff || pr <= 0 || t.confirmed() == null || t.renamed || now - t.last > 300 || d.conf < p.boxMinConf) continue;
+            if (d.buff || pr <= 0 || t.confirmed() == null || t.renamed || now - t.last > 300 || d.conf < p.boxMinConf || gaveUp.contains(t.id)) continue;
             if (Math.hypot(d.cx() - a[0], d.cy() - a[1]) > range) continue;
             cand.add(t); prs.add(pr);
         }
@@ -2427,6 +2458,7 @@ final class Engine implements Runnable {
         long ms = SystemClock.uptimeMillis() - t0;
         stats.token(name, outcome.equals("collected"), ms);
         if (!outcome.startsWith("unverified")) outcomes.add(name, outcome.equals("collected"));   // unverified teaches nothing
+        if (outcome.startsWith("still visible")) gaveUp.add(id);   // out of reach: don't pick this one again
         prevResult = name + ": " + outcome + " (" + ms + " ms)";
         Log.add("token: " + prevResult + String.format(Locale.US, " conf %.2f", conf));
         phase = "Farming";

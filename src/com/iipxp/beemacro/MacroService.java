@@ -577,7 +577,8 @@ public class MacroService extends AccessibilityService {
             int i = Routes.index(p.field); String[] d = Routes.DEFAULTS[i];
             fieldTab.setText("📍 Field: " + Routes.name(p.field) + (fieldBox.getVisibility() == View.VISIBLE ? "  ▾" : "  ▸"));
             fName.setText(Routes.name(p.field));
-            fDefault.setText("Use Natro's pattern here: " + d[0] + " " + d[1] + " ×" + d[2]);
+            String[] rec = Patterns.recommend(p.redHive(), p.field);
+            fDefault.setText("Recommended: " + rec[0] + (rec[0].equals("Skillet") ? "" : " " + rec[1] + " ×" + rec[2]));
             fNote.setText((p.field.equals("pinetree") ? "Live-tested route." : "Natro's walk route, not tried on this tablet yet.")
                     + (Routes.blueField(p.field) ? " Field guard on (blue/white flowers)." : " Field colour checks off here; stuck/lag and no-pollen resets still on.")
                     + " Used from the next trip.");
@@ -586,7 +587,7 @@ public class MacroService extends AccessibilityService {
         fPrev.setOnClickListener(v -> { int i = Routes.index(p.field); p.field = Routes.FIELDS[(i - 1 + Routes.FIELDS.length) % Routes.FIELDS.length][0]; fieldSave.run(); });
         fNext.setOnClickListener(v -> { int i = Routes.index(p.field); p.field = Routes.FIELDS[(i + 1) % Routes.FIELDS.length][0]; fieldSave.run(); });
         fName.setOnClickListener(v -> fNext.performClick());
-        fDefault.setOnClickListener(v -> { String[] d = Routes.DEFAULTS[Routes.index(p.field)]; p.pattern = d[0]; p.patternSize = d[1]; p.patternWidth = Integer.parseInt(d[2]); fieldSave.run(); });
+        fDefault.setOnClickListener(v -> { String[] d = Patterns.recommend(p.redHive(), p.field); p.pattern = d[0]; p.patternSize = d[1]; p.patternWidth = Integer.parseInt(d[2]); fieldSave.run(); toast(d[3]); });
         LinearLayout f1 = row();
         f1.addView(fPrev, new LinearLayout.LayoutParams(dp(40), dp(34))); f1.addView(fName, new LinearLayout.LayoutParams(0, dp(34), 1)); f1.addView(fNext, new LinearLayout.LayoutParams(dp(40), dp(34)));
         fieldBox.addView(f1);

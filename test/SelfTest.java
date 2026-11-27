@@ -252,7 +252,21 @@ public class SelfTest {
             String ws = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("assets/paths/wf-stump.ahk")), "UTF-8");
             boolean stumpOk = com.iipxp.beemacro.Routes.steps(ws, 3, 33.35, true).size() > 0 && com.iipxp.beemacro.Routes.steps(ws, 3, 33.35).size() > 0;
             check(pineCannonHome && stumpOk, "cannon home: Pine Tree cannon path reads (shift lock, fire E, glide), its walk branch has no cannon; Stump reads both ways");
+            String trims = com.iipxp.beemacro.Routes.withTrim(com.iipxp.beemacro.Routes.withTrim("", "rose", 150), "pinetree", -100);
+            java.util.List<Moves.Step> rc = com.iipxp.beemacro.Routes.steps(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("assets/paths/gtf-rose.ahk")), "UTF-8"), 3, 33.35, true);
+            int longest = rc.stream().filter(cs -> cs.type == 'P' || com.iipxp.beemacro.Routes.TIMED.equals(cs.label)).mapToInt(cs -> cs.count).max().orElse(0);
+            int longestT = com.iipxp.beemacro.Routes.trimmed(rc, 150).stream().filter(cs -> cs.type == 'P' || com.iipxp.beemacro.Routes.TIMED.equals(cs.label)).mapToInt(cs -> cs.count).max().orElse(0);
+            boolean walkUntimed = com.iipxp.beemacro.Routes.steps(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("assets/paths/gtf-rose.ahk")), "UTF-8"), 3, 33.35).stream().noneMatch(cs -> com.iipxp.beemacro.Routes.TIMED.equals(cs.label));
+            check(com.iipxp.beemacro.Routes.trimFor(trims, "rose") == 150 && com.iipxp.beemacro.Routes.trimFor(trims, "pinetree") == -100 && com.iipxp.beemacro.Routes.trimFor(trims, "clover") == 0
+                    && com.iipxp.beemacro.Routes.withTrim(trims, "rose", 0).equals("pinetree:-100") && longestT == longest + 150 && walkUntimed,
+                    "cannon glide trim: per-field values save/clear, add to the longest timed glide wait; walking paths have no timed steps");
             check(withCannon == 12 && ok == 12 && walkSame, "cannon routes: " + ok + "/" + withCannon + " cannon paths read (walk up to the Red Cannon, fire with E); the walk branch never uses the cannon");
+        }
+        {   // recommended pattern: blue Pine Tree = Skillet, otherwise Natro's field default; mismatched hive/field gets a note
+            String[] ra = Patterns.recommend(false, "pinetree"), rb = Patterns.recommend(true, "rose"), rc2 = Patterns.recommend(true, "pinetree"), re2 = Patterns.recommend(false, "strawberry");
+            String[] rd = com.iipxp.beemacro.Routes.DEFAULTS[com.iipxp.beemacro.Routes.index("rose")];
+            check(ra[0].equals("Skillet") && rb[0].equals(rd[0]) && rb[1].equals(rd[1]) && rb[2].equals(rd[2]) && !rb[3].contains("much less")
+                    && rc2[3].contains("red field") && re2[3].contains("blue hive gathers much less"), "recommended pattern: Skillet for blue Pine Tree, Natro's per field, hive/field mismatch noted");
         }
         Profile rp = new Profile();
         check(Detector.priority(rp, Detector.Cat.TOKEN, "Inferno") == rp.prioToken, "blue hive: Inferno uses the token category priority");

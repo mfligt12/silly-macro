@@ -26,6 +26,19 @@ public final class Patterns {
             "Fork", "SuperCat", "XSnake", "Slimline", "Stationary"};
     public static final String[] SIZES = {"XS", "S", "M", "L", "XL"};
 
+    /** Recommended pattern for this hive and field: {pattern, size, width, why}. Blue hive on Pine Tree = Skillet (the
+     *  live-tuned one); everything else = Natro's pattern and width for that field (Routes.DEFAULTS). A hive farming
+     *  the other colour's field gets a note: blue bees gather far less from red flowers and the other way round. */
+    public static String[] recommend(boolean redHive, String field) {
+        String name = Routes.name(field);
+        boolean blueF = Routes.blueField(field), redF = Routes.redField(field);
+        String note = redHive && blueF ? " A red hive gathers much less on blue flowers: a red field (Rose, Strawberry, Pepper, Mushroom) suits it better."
+                : !redHive && redF ? " A blue hive gathers much less on red flowers: Pine Tree, Blue Flower or Bamboo suit it better." : "";
+        if (!redHive && field.equals("pinetree")) return new String[]{"Skillet", "M", "3", "Skillet is Silly Macro's live-tuned Pine Tree pattern: the hedges line it up every loop."};
+        String[] d = Routes.DEFAULTS[Routes.index(field)];
+        return new String[]{d[0], d[1], d[2], "Natro's pattern for " + name + " (" + d[0] + " " + d[1] + " ×" + d[2] + "), sized for that field." + note};
+    }
+
     /** Natro nm_gather: XS 0.25, S 0.5, M 1, L 1.5, XL 2. */
     public static double size(String s) {
         switch (s) { case "XS": return 0.25; case "S": return 0.5; case "L": return 1.5; case "XL": return 2; default: return 1; }
