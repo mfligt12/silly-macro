@@ -46,8 +46,6 @@ public final class Profile {
     public boolean returnByCannon = true;
     /** Go to the field by the Red Cannon where Natro has a cannon path (12 of 17 fields); a missed landing walks instead. */
     public boolean cannonRoutes = false;
-    /** The macro's own pauses resume by themselves after this many seconds (0 = wait for you). */
-    public int autoResumeSec = 90;
     /** Cannon glide trims per field, "rose:120,pinetree:-80": ms added to that field's glide (tune from landing screenshots). */
     public String cannonTrim = "";
     /** Back to the hive by cannon where Natro has a path (Pine Tree 25+ bees, Stump 12+); else walk. Misses: walk + hive search. */

@@ -606,11 +606,6 @@ public class MainActivity extends Activity {
         gf.addView(tv("Natro's cannon paths for 12 fields: walk up the ramp to the Red Cannon, launch and glide. The landing is checked; "
                 + "a missed glide walks for the rest of the run. Dandelion, Sunflower, Mushroom, Pepper and Coconut always walk. "
                 + "The way home has a cannon only from Pine Tree (25+ bees) and Stump (yellow cannon, 12+ bees); if it doesn't land by the hives it searches the row and walks home next time.", 11, DIM));
-        LinearLayout pz = card("When the macro pauses");
-        pz.addView(stepper("Resume by itself after", () -> p.autoResumeSec == 0 ? "never" : p.autoResumeSec + " s", d -> {
-            int[] o = {0, 30, 60, 90, 120, 300}; int i = 0; for (int k = 0; k < o.length; k++) if (o[k] == p.autoResumeSec) i = k;
-            p.autoResumeSec = o[Math.max(0, Math.min(o.length - 1, i + d))]; }));
-        pz.addView(tv("Pauses the macro makes itself (a check failed, the bag isn't readable, it couldn't find the hive…) carry on after this. Your own Pause button always waits for you. Overnight mode never pauses at all.", 11, DIM));
         LinearLayout cv = card("Conversion");
         cv.addView(toggle("Automatic conversion", p.autoConvert, on -> p.autoConvert = on));
         cv.addView(toggle("Automatic return to field", p.autoReturn, on -> p.autoReturn = on));

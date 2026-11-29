@@ -132,18 +132,13 @@ final class Engine implements Runnable {
     private void pauseNow(String why) {
         reason = why; paused = true; stats.interruptions++; pausedAt = SystemClock.uptimeMillis();
         in.emergencyRelease();
-        // The macro's own pauses (not your Pause button, not "Auto return is off") resume by themselves after
-        // Profile.autoResumeSec: nobody is there to press Resume (Discord 2026-11-26: "always pauses after convert",
-        // "it pauses overnight and I can't unpause it cause I'm sleeping"). Overnight mode already never pauses.
-        boolean own = Thread.currentThread() == worker && !why.startsWith("Auto return") && !why.startsWith("Battery");
-        autoResumeAt = own && p.autoResumeSec > 0 ? SystemClock.uptimeMillis() + p.autoResumeSec * 1000L : 0;
-        Log.add("PAUSED: " + why + (autoResumeAt > 0 ? " (resuming by itself in " + p.autoResumeSec + " s)" : ""));
+        Log.add("PAUSED: " + why);
         hook("problem", "⏸ Paused", why, Webhook.GOLD, true);
     }
     void resume() {
         if (done) return;
         if (paused && pausedAt > 0) interfere("pause: " + shortWhy(reason), SystemClock.uptimeMillis() - pausedAt);
-        reason = ""; paused = false; autoResumeAt = 0; pausedAt = 0; Log.add("resumed");
+        reason = ""; paused = false; pausedAt = 0; Log.add("resumed");
     }
     private volatile long pausedAt;
     /** A recovery started (respawn, new trip): its cost is measured until the next farming starts. */
@@ -151,18 +146,13 @@ final class Engine implements Runnable {
     /** Farming Interference Monitor: one entry per thing that took time away from farming (Stats.interference). */
     private void interfere(String what, long ms) { stats.interfere(what, ms); if (ms >= 1000) Log.add(String.format(Locale.US, "interference: %s (%.1f s)", what, ms / 1000.0)); }
     private static String shortWhy(String w) { if (w == null) return "?"; int c = w.indexOf(':'); String s = c > 0 && c < 40 ? w.substring(0, c) : w; return s.length() > 48 ? s.substring(0, 48) + "…" : s; }
-    /** Uptime at which the current (macro-made) pause ends by itself; 0 = waits for you. */
-    private volatile long autoResumeAt;
     void stop(String why) { reason = why; stopped = true; paused = false; in.emergencyRelease(); Log.add("STOP: " + why); }
 
     private void checkpoint() {
         if (stopped) throw new Stopped();
         if (paused) {
             String ph = phase; phase = "Paused";
-            while (paused && !stopped) {
-                SystemClock.sleep(50);
-                if (autoResumeAt > 0 && SystemClock.uptimeMillis() >= autoResumeAt) { Log.add("pause: resuming by itself after " + p.autoResumeSec + " s"); resume(); }
-            }
+            while (paused && !stopped) SystemClock.sleep(50);
             if (stopped) throw new Stopped();
             phase = ph;
         }
