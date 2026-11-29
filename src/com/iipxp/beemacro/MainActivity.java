@@ -547,8 +547,7 @@ public class MainActivity extends Activity {
         m.addView(tv("Input: Keyboard + mouse emulator (the key sender, started with Shizuku in the Settings tab)", 13, TXT));
         m.addView(stepper("Move speed (Natro MoveSpeedNum)", () -> String.format(Locale.US, "%.2f", p.moveSpeed), x -> p.moveSpeed = Math.round((p.moveSpeed + x * 0.05) * 100) / 100.0));
         m.addView(stepper("Movement timing scale", () -> String.format(Locale.US, "×%.2f", p.moveScale), x -> p.moveScale = Math.round((p.moveScale + x * 0.02) * 100) / 100.0));
-        m.addView(stepper("Camera: swipe px per 45°", () -> p.pxPer45 + " px", x -> p.pxPer45 = clamp(p.pxPer45 + x * 5, 100, 900)));
-        m.addView(stepper("Camera: tilt px per step", () -> p.tiltPx + " px", x -> p.tiltPx = clamp(p.tiltPx + x * 5, 10, 300)));
+        // (camera swipe/tilt px settings removed: keyboard mode turns and tilts with keys, so they did nothing)
         m.addView(toggle("Camera reset by eye on this device (set automatically when needed)", p.camGuided, on -> p.camGuided = on));
         m.addView(tv("Roblox Settings → Camera Mode must be Classic and Shift Lock Switch On.", 12, DIM));
     }
@@ -615,7 +614,6 @@ public class MainActivity extends Activity {
         LinearLayout cv = card("Conversion");
         cv.addView(toggle("Automatic conversion", p.autoConvert, on -> p.autoConvert = on));
         cv.addView(toggle("Automatic return to field", p.autoReturn, on -> p.autoReturn = on));
-        cv.addView(toggle("Return to hive by cannon + glider (off = respawn)", p.returnByCannon, on -> p.returnByCannon = on));
         String[] bm = {"Never", "Always", "Every"};
         Button bb = button("Convert hive balloon: " + p.balloonMode, 0, null);
         bb.setOnClickListener(v -> { int i = java.util.Arrays.asList(bm).indexOf(p.balloonMode); p.balloonMode = bm[(i + 1) % bm.length]; App.save(this); bb.setText("Convert hive balloon: " + p.balloonMode); });

@@ -130,7 +130,7 @@ final class Engine implements Runnable {
      *  (auto return off, pollen in the bag at Start), never for something the macro can retry. */
     void pauseForYou(String why) { if (done) return; pauseNow(why); }
     private void pauseNow(String why) {
-        reason = why; paused = true; stats.interruptions++;
+        reason = why; paused = true; stats.interruptions++; pausedAt = SystemClock.uptimeMillis();
         in.emergencyRelease();
         // The macro's own pauses (not your Pause button, not "Auto return is off") resume by themselves after
         // Profile.autoResumeSec: nobody is there to press Resume (Discord 2026-11-26: "always pauses after convert",
@@ -140,7 +140,17 @@ final class Engine implements Runnable {
         Log.add("PAUSED: " + why + (autoResumeAt > 0 ? " (resuming by itself in " + p.autoResumeSec + " s)" : ""));
         hook("problem", "⏸ Paused", why, Webhook.GOLD, true);
     }
-    void resume() { if (done) return; reason = ""; paused = false; autoResumeAt = 0; Log.add("resumed"); }
+    void resume() {
+        if (done) return;
+        if (paused && pausedAt > 0) interfere("pause: " + shortWhy(reason), SystemClock.uptimeMillis() - pausedAt);
+        reason = ""; paused = false; autoResumeAt = 0; pausedAt = 0; Log.add("resumed");
+    }
+    private volatile long pausedAt;
+    /** A recovery started (respawn, new trip): its cost is measured until the next farming starts. */
+    private long recoverAt; private String recoverWhy = "";
+    /** Farming Interference Monitor: one entry per thing that took time away from farming (Stats.interference). */
+    private void interfere(String what, long ms) { stats.interfere(what, ms); if (ms >= 1000) Log.add(String.format(Locale.US, "interference: %s (%.1f s)", what, ms / 1000.0)); }
+    private static String shortWhy(String w) { if (w == null) return "?"; int c = w.indexOf(':'); String s = c > 0 && c < 40 ? w.substring(0, c) : w; return s.length() > 48 ? s.substring(0, 48) + "…" : s; }
     /** Uptime at which the current (macro-made) pause ends by itself; 0 = waits for you. */
     private volatile long autoResumeAt;
     void stop(String why) { reason = why; stopped = true; paused = false; in.emergencyRelease(); Log.add("STOP: " + why); }
@@ -182,6 +192,7 @@ final class Engine implements Runnable {
                     if (phase.equals("Farming")) stats.patternRestarts++;
                     in.emergencyRelease();
                     Log.add("recover #" + recoveries + ": " + r.getMessage());
+                    recoverAt = SystemClock.uptimeMillis(); recoverWhy = shortWhy(r.getMessage());
                     hook("problem", "↺ Reset #" + recoveries, r.getMessage(), Webhook.GOLD, true);
                     if (!p.recovery || recoveries > p.maxRecoveries) {
                         if (unattended()) { checkpoint(); rejoinUntilBack("recoveries kept failing: " + r.getMessage()); }
@@ -1161,7 +1172,7 @@ final class Engine implements Runnable {
         double v = speedNow(1.0);
         FieldMap.Controller.Move m = fieldCtl.update(r, now, v > 0 ? v : 1);
         if (m == null) return;
-        stats.corrections++;
+        stats.corrections++; interfere("correction: field edge", m.ms);
         prevResult = "field correction: " + dirName(m.x, m.y) + " (" + r + ")";
         Log.add("field: " + prevResult);
         walkField(m.x, m.y, m.ms);
@@ -1343,6 +1354,10 @@ final class Engine implements Runnable {
     /** The hive→field route was recorded at base speed. Over ~35 s of walking (~290 tiles) a 3% speed error is ~9
      *  tiles, i.e. the wrong field, so leave only once Haste (20 s max) has worn off. */
     private void waitHasteClear() {
+        long w0 = SystemClock.uptimeMillis();
+        try { waitHasteClear0(); } finally { long d = SystemClock.uptimeMillis() - w0; if (d >= 1500) interfere("wait: Haste before walking", d); }
+    }
+    private void waitHasteClear0() {
         long t0 = SystemClock.uptimeMillis(); int same = 0, stacks = -2; long seen = 0;
         while (SystemClock.uptimeMillis() - t0 < 6_000) {   // was 25 s: walks are distance-corrected for Haste now
             Vision.Result r = waitFor(this::sure, 2000);
@@ -2240,6 +2255,7 @@ final class Engine implements Runnable {
         if (back > 0.05) walkHold(new Moves.Step('H', new Moves.Key[]{Moves.flip(towards)}, 1.0, (int) Moves.tileMs(back, p.moveSpeed), null));
     }
     private void farmLoop(List<Moves.Step> sk) {
+        if (recoverAt > 0) { interfere("recovery: " + recoverWhy, SystemClock.uptimeMillis() - recoverAt); recoverAt = 0; }
         Vision.Result r0 = waitFor(this::bagKnown, 4000);
         // After a cannon trip, any field: the Pollen counter must start rising once the tool swings (white/yellow fields
         // have no colour check, and a failed launch farmed by the hives at 0 pollen, S23 2026-11-25)
@@ -2461,6 +2477,7 @@ final class Engine implements Runnable {
         }
         long ms = SystemClock.uptimeMillis() - t0;
         stats.token(name, outcome.equals("collected"), ms);
+        interfere("token chase: " + (outcome.equals("collected") ? "collected" : "not collected"), ms);
         if (!outcome.startsWith("unverified")) outcomes.add(name, outcome.equals("collected"));   // unverified teaches nothing
         if (outcome.startsWith("still visible")) gaveUp.add(id);   // out of reach: don't pick this one again
         prevResult = name + ": " + outcome + " (" + ms + " ms)";
@@ -2501,7 +2518,7 @@ final class Engine implements Runnable {
             if (!in.hold(ks, 150)) break;
             walked += 150; sleep(60);
         }
-        stats.corrections++;
+        stats.corrections++; interfere("correction: drift (landmark)", walked);
         prevResult = "drift correction: walked " + walked + " ms";
         Log.add("drift: " + String.format(Locale.US, "%.0f%%", off * 100) + " off → " + prevResult);
         phase = "Farming";
@@ -2543,7 +2560,7 @@ final class Engine implements Runnable {
             walked += 180; sleep(80);
             s = sprinklerNow();
         }
-        stats.corrections++;
+        stats.corrections++; interfere("correction: drift (sprinkler)", walked);
         prevResult = String.format(Locale.US, "sprinkler drift: %.0f%% off, walked %d ms back", off * 100, walked);
         Log.add("drift: " + prevResult);
         phase = "Farming";

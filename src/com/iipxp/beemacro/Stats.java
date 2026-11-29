@@ -51,8 +51,23 @@ final class Stats {
         return "🍯 +" + big((long) ((honeyNow - honeyStart) / ((honeyNowT - honeyStartT) / 3_600_000.0))) + "/h";
     }
 
+    // ---- Farming Interference Monitor: every pause / recovery / correction / chase / wait, by subsystem
+    /** subsystem: what -> {count, total ms} (insertion order kept). */
+    final java.util.Map<String, long[]> interference = new java.util.LinkedHashMap<>();
+    synchronized void interfere(String key, long ms) { long[] v = interference.computeIfAbsent(key, k -> new long[2]); v[0]++; v[1] += Math.max(0, ms); }
+    /** "Lost time" table, biggest first; empty when nothing interfered. */
+    synchronized String interferenceReport() {
+        if (interference.isEmpty()) return "";
+        java.util.List<java.util.Map.Entry<String, long[]>> e = new java.util.ArrayList<>(interference.entrySet());
+        e.sort((a, b) -> Long.compare(b.getValue()[1], a.getValue()[1]));
+        StringBuilder s = new StringBuilder("\nTime taken from farming (interference monitor):");
+        for (java.util.Map.Entry<String, long[]> x : e) s.append(String.format(Locale.US, "%n  %s: %d× · %s", x.getKey(), x.getValue()[0], fmt(x.getValue()[1])));
+        return s.toString();
+    }
+
     synchronized String summary() {
         StringBuilder s = new StringBuilder(core());
+        s.append(interferenceReport());
         if (honeyStart > 0 && honeyNow > 0) {
             double h = Math.max(1, honeyNowT - honeyStartT) / 3_600_000.0;
             s.append(String.format(Locale.US, "%nHoney: %s → %s · made %s (%s per hour)", big(honeyStart), big(honeyNow), big(honeyNow - honeyStart), h < 0.05 ? "—" : big((long) ((honeyNow - honeyStart) / h))));
