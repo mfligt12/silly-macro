@@ -485,25 +485,29 @@ final class Engine implements Runnable {
                     Log.add("cannon: approach (ramp → Red Cannon) for " + fname);
                     run(new java.util.ArrayList<>(cs.subList(0, u + 1)), "to the Red Cannon");
                     Log.add("cannon: at the cannon (its Fire prompt is up)");
-                    // Natro: E, and the glide runs straight on, timed from the E press (waiting to see the launch
-                    // first made it late; the screen lags ~0.2 s). ~0.7 s in (before the glider opens), make sure the
-                    // cannon's prompt is gone, i.e. we really launched; if not, walk from now on.
-                    long t0 = SystemClock.uptimeMillis();
-                    checkpoint();
-                    in.key(android.view.KeyEvent.KEYCODE_E, 80);
+                    // Fire standing still and confirm the launch by its prompt going away, then glide. (Pressing E and
+                    // gliding straight on, S23 2026-11-26: the first E often doesn't fire, and holding forward walked
+                    // off the cannon, so its prompt vanished without a launch: Clover/Pumpkin "landed" by the hives.)
+                    sleep(250);   // stop on the cannon: an E while still sliding was often ignored
+                    long t0 = 0; boolean launched = false;
+                    for (int t = 1; t <= 3 && !launched; t++) {
+                        checkpoint();
+                        t0 = SystemClock.uptimeMillis();
+                        in.key(android.view.KeyEvent.KEYCODE_E, 120);
+                        while (SystemClock.uptimeMillis() - t0 < 700) {
+                            Vision.Result r = Monitor.last;
+                            if (r != null && Monitor.lastTime > t0 + 80 && !(promptKnown(r) && r.prompt == Vision.Prompt.TAP_CANNON)) { launched = true; break; }
+                            SystemClock.sleep(25);
+                        }
+                        if (!launched) Log.add("cannon: still on the cannon after E (press " + t + ")");
+                        else if (t > 1) Log.add("cannon: fired on press " + t);
+                    }
+                    if (!launched) { cannonFailed = true; throw new Recover("cannon didn't fire after 3 presses of E: walking to the field from now on"); }
+                    // Natro's glide is timed from the E press: give back the time spent seeing the launch
                     int trim = Routes.trimFor(p.cannonTrim, p.field);
                     List<Moves.Step> rest = Routes.trimmed(minusMs(new java.util.ArrayList<>(cs.subList(fire + 1, cs.size())), SystemClock.uptimeMillis() - t0), trim);
-                    Log.add("cannon: fired (E)" + (trim != 0 ? ", glide trim " + (trim > 0 ? "+" : "") + trim + " ms" : ""));
-                    int k = 0; long acc = 0;
-                    while (k < rest.size() && acc < 600 && (rest.get(k).type == 'H' || rest.get(k).type == 'P')) { acc += rest.get(k).count; k++; }
-                    flight = true;
-                    try { run(new java.util.ArrayList<>(rest.subList(0, k)), "launch"); } finally { flight = false; }
-                    Vision.Result lr = Monitor.last;
-                    if (Monitor.lastTime > t0 + 350 && lr != null && promptKnown(lr) && lr.prompt == Vision.Prompt.TAP_CANNON) {
-                        cannonFailed = true;
-                        throw new Recover("cannon didn't fire (its prompt is still up): walking to the field from now on");
-                    }
-                    Log.add("cannon: launch confirmed (the Fire prompt is gone)");
+                    Log.add(String.format(Locale.US, "cannon: fired (E), launch seen after %d ms%s", SystemClock.uptimeMillis() - t0, trim != 0 ? ", glide trim " + (trim > 0 ? "+" : "") + trim + " ms" : ""));
+                    int k = 0;
                     flight = true;
                     try { run(new java.util.ArrayList<>(rest.subList(k, rest.size())), "glide to " + fname); } finally { flight = false; }
                     Log.add("cannon: glide done (" + fname + ")");
