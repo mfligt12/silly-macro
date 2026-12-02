@@ -279,6 +279,19 @@ public class SelfTest {
                 if (turn != 0) turns.append(fl[0]).append(turn > 0 ? " +" : " ").append(turn).append("  ");
             }
             check(split == 12 && whole && onlyTurns && turnsRight, "cannon paths split into approach / on-cannon turn / E / glide with no step lost (12/12): " + turns.toString().trim());
+            // the walk home (wf-*) starts from the camera pose the way out left: cannon and walk branches must end turned alike
+            StringBuilder netBad = new StringBuilder(); StringBuilder nets = new StringBuilder();
+            for (String[] fl : com.iipxp.beemacro.Routes.FIELDS) {
+                String csrc = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("assets/paths/gtf-" + fl[0] + ".ahk")), "UTF-8");
+                if (!com.iipxp.beemacro.Routes.hasCannon(csrc)) continue;
+                int nc = 0, nw = 0;
+                for (Moves.Step s : com.iipxp.beemacro.Routes.steps(csrc, 3, 33.35, true)) if (s.type == 'R') nc += s.count;
+                for (Moves.Step s : com.iipxp.beemacro.Routes.steps(csrc, 3, 33.35)) if (s.type == 'R') nw += s.count;
+                nets.append(fl[0]).append(' ').append(nc).append('/').append(nw).append("  ");
+                if (Math.floorMod(nc - nw, 8) != 0) netBad.append(fl[0]).append(' ');
+            }
+            System.out.println("      camera turn at arrival, cannon/walk: " + nets);
+            check(netBad.length() == 0, "cannon and walk branches leave the camera turned the same way (the walk home expects it)" + (netBad.length() > 0 ? ": differs on " + netBad : ""));
             boolean reach = true;
             for (int slot = 1; slot <= 6; slot++) for (double sp = 18; sp <= 45; sp += 1) {
                 double tiles = Moves.hiveRowSearchMs(slot, sp) / (4000.0 / sp);   // what the Left hold walks at the typed speed
