@@ -78,7 +78,17 @@ public final class Routes {
         return o;
     }
     public static boolean hasCannonHome(String source) { return source.toLowerCase(Locale.US).contains("cannon"); }
-    public static boolean hasCannon(String source) { return source.matches("(?is).*MoveMethod\s*=\s*\"Cannon\".*"); }
+    public static boolean hasCannon(String source) { return source.matches("(?is).*MoveMethod\\s*=\\s*\"Cannon\".*"); }
+    /** A cannon path as {walk up to the Red Cannon (ends with its 'U' step), on the cannon before E (Natro's camera turn:
+     *  Rose RotRight 2, Cactus 3, Clover RotLeft 1), the E press, the launch + glide}, or null without a cannon E.
+     *  The middle part used to be dropped, so those three fields glided off at the wrong angle. */
+    @SuppressWarnings("unchecked")
+    public static List<Moves.Step>[] cannonParts(List<Moves.Step> cs) {
+        int u = -1, fire = -1;
+        for (int i = 0; i < cs.size(); i++) { Moves.Step s = cs.get(i); if (u < 0 && s.type == 'U' && "cannon".equals(s.label)) u = i; else if (u >= 0 && fire < 0 && s.type == 'X' && "E".equals(s.label)) fire = i; }
+        if (u < 0 || fire < 0) return null;
+        return new List[]{new ArrayList<>(cs.subList(0, u + 1)), new ArrayList<>(cs.subList(u + 1, fire)), new ArrayList<>(cs.subList(fire, fire + 1)), new ArrayList<>(cs.subList(fire + 1, cs.size()))};
+    }
     /** cannon = take the MoveMethod = "Cannon" branch: ramp → walk up to the Red Cannon until its prompt → launch + glide. */
     public static List<Moves.Step> steps(String source, int hiveSlot, double moveSpeed, boolean cannon) {
         List<String> ls = new ArrayList<>();

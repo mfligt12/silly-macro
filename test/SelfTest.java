@@ -261,6 +261,32 @@ public class SelfTest {
                     && com.iipxp.beemacro.Routes.withTrim(trims, "rose", 0).equals("pinetree:-100") && longestT == longest + 150 && walkUntimed,
                     "cannon glide trim: per-field values save/clear, add to the longest timed glide wait; walking paths have no timed steps");
             check(withCannon == 12 && ok == 12 && walkSame, "cannon routes: " + ok + "/" + withCannon + " cannon paths read (walk up to the Red Cannon, fire with E); the walk branch never uses the cannon");
+            // every step of a cannon path is played: the camera turn Natro makes on the cannon before E (Rose +2,
+            // Cactus +3, Clover -1) used to be skipped, so those glides went off at the wrong angle
+            StringBuilder turns = new StringBuilder(); boolean whole = true, onlyTurns = true; int split = 0;
+            java.util.Map<String, Integer> wantTurn = new java.util.HashMap<>(); wantTurn.put("rose", 2); wantTurn.put("cactus", 3); wantTurn.put("clover", -1);
+            boolean turnsRight = true;
+            for (String[] fl : com.iipxp.beemacro.Routes.FIELDS) {
+                String csrc = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("assets/paths/gtf-" + fl[0] + ".ahk")), "UTF-8");
+                if (!com.iipxp.beemacro.Routes.hasCannon(csrc)) continue;
+                java.util.List<Moves.Step> c = com.iipxp.beemacro.Routes.steps(csrc, 3, 33.35, true);
+                java.util.List<Moves.Step>[] pt = com.iipxp.beemacro.Routes.cannonParts(c);
+                if (pt == null) continue;
+                split++;
+                whole &= pt[0].size() + pt[1].size() + pt[2].size() + pt[3].size() == c.size() && pt[2].get(0).type == 'X';
+                int turn = 0; for (Moves.Step s : pt[1]) { if (s.type == 'R') turn += s.count; else onlyTurns = false; }
+                turnsRight &= turn == wantTurn.getOrDefault(fl[0], 0);
+                if (turn != 0) turns.append(fl[0]).append(turn > 0 ? " +" : " ").append(turn).append("  ");
+            }
+            check(split == 12 && whole && onlyTurns && turnsRight, "cannon paths split into approach / on-cannon turn / E / glide with no step lost (12/12): " + turns.toString().trim());
+            boolean reach = true;
+            for (int slot = 1; slot <= 6; slot++) for (double sp = 18; sp <= 45; sp += 1) {
+                double tiles = Moves.hiveRowSearchMs(slot, sp) / (4000.0 / sp);   // what the Left hold walks at the typed speed
+                reach &= tiles >= 9.2 * slot - 4 + 4.5;                            // past the slot's pad by half a hive
+            }
+            check(reach && Moves.hiveRowSearchMs(1, 33.35) == 6000, "hive search from the ramp end reaches slots 1-6 at move speed 18-45 (slot 6 at speed 28: "
+                    + Moves.hiveRowSearchMs(6, 28) + " ms; it was a flat 6 s = 42 tiles, short of slots 5/6)");
+            check(com.iipxp.beemacro.Routes.hasCannon("if (MoveMethod\t=\t\"Cannon\") {") && !com.iipxp.beemacro.Routes.hasCannon("if (MoveMethod = \"Walk\") {"), "cannon branch found with tabs too (regex \\s, not a literal space)");
         }
         {   // recommended pattern: blue Pine Tree = Skillet, otherwise Natro's field default; mismatched hive/field gets a note
             String[] ra = Patterns.recommend(false, "pinetree"), rb = Patterns.recommend(true, "rose"), rc2 = Patterns.recommend(true, "pinetree"), re2 = Patterns.recommend(false, "strawberry");
@@ -624,6 +650,20 @@ public class SelfTest {
           }
           Remap.phoneCal = null;
           if (n > 0) check(ok == n, "voice-chat user screenshots: " + ok + "/" + n + " read right (scale 94%, GAME, bag, prompt incl. planter = TAP_OTHER)" + why); }
+        { // 1.0.25-beta reset loop (Discord #bug-reports 2026-12-02, webhook frames, upscaled): "walked from the spawn but
+          // the hives aren't in view (0.29)" with Tap Claim Hive on screen. The hive-view score stays under the pad
+          // threshold on these gifted-bee hives, but the prompt reads, and the Engine now trusts the prompt (padPrompt).
+          File ff = new File("test/fixtures/user_claim_weakview.png");
+          if (ff.exists()) {
+              BufferedImage im = ImageIO.read(ff); int w = im.getWidth(), h = im.getHeight(); int[] q = im.getRGB(0, 0, w, h, null, 0, w);
+              Remap.Phone ph = Remap.locatePhone(q, w, h);
+              Vision.Result r = null; double view = -1;
+              if (ph != null) { Remap.phoneCal = ph; Remap.Out o = Remap.apply(q, w, h); r = Vision.analyze(o); view = NavGuard.hiveFacing(o.px, o.w, o.h, o.worldX0, Remap.W - o.worldX0); }
+              Remap.phoneCal = null;
+              check(r != null && r.screen == Vision.Screen.GAME && r.prompt == Vision.Prompt.TAP_CLAIM,
+                    String.format("weak hive view on a claimable pad: Claim Hive read (hive view %.2f, pad threshold %.2f): the prompt, not the score, proves the pad", view, 0.35));
+          }
+        }
         { // idksterling FN, 2026-11-23 (1.0.13 said "still measuring this phone's HUD"): 2340x1080, crossed-out mic over
           // "Honey", bigger HUD (scale ~101%), standing at the hive
           File ff = new File("test/fixtures/vc_hive_mic.jpg");
