@@ -783,8 +783,8 @@ final class Engine implements Runnable {
         Log.add("hive: fast sweep missed it, searching the row 2 tiles at a time");
         for (int i = 0; i < steps; i++) {
             checkpoint();
-            if (waitFor(this::ownPadWithPollen, 500) != null) { Log.add("hive: found own pad on the step-by-step search (" + i + " steps)"); return true; }
-            in.hold(MacroService.set(new Moves.Key[]{k}), Moves.tileMs(2, p.moveSpeed));
+            if (waitFor(this::ownPadWithPollen, 900) != null) { Log.add("hive: found own pad on the step-by-step search (" + i + " steps)"); return true; }
+            in.hold(MacroService.set(new Moves.Key[]{k}), Moves.tileMs(2, p.moveSpeed));   // 0.9 s per stop: frames are 0.2-0.4 s old and the prompt shows a moment after stepping on (suspected: with 0.5 s it walked hive 1 to 6 without stopping, Discord 11-30)
         }
         return waitFor(this::ownPadWithPollen, 600) != null;
     }
