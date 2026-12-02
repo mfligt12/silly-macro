@@ -245,7 +245,7 @@ final class Monitor {
                 // Routes, the hive prompt and the corner line-up ("Lining up…" is not "Farming") keep the full rate.
                 // Halves the frames sent and analysed for most of a run (heat, battery).
                 Engine eng = Engine.inst;
-                boolean patterning = busy && !p.collectTokens && eng != null && eng.phase.startsWith("Farming");
+                boolean patterning = busy && !(Profile.AI_GATHERING && p.collectTokens) && eng != null && eng.phase.startsWith("Farming");
                 int fps = patterning ? Math.min(p.detectFps, 4) : p.detectFps;
                 long period = busy ? 1000 / Math.max(1, fps) : p.batterySaver ? 1000 : 300;
                 SystemClock.sleep(Math.max(10, period - (now - t0)));
